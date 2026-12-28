@@ -87,12 +87,23 @@ Decision: **JSON Schema is the normative artifact**; the cross-object rules that
 | `dnat-destination` | For `dnat`/`both`, the rule's `destination` (the translated one) is exactly one single-host or range Address |
 | `dnat-any-original` | `any`/`any6` in `translateDestinationFrom` needs an explicit original service (`translateServiceFrom`, or a `service` other than `any`) |
 | `dnat-service-from-shape` / `dnat-service-mismatch` | `translateServiceFrom` has one tcp/udp/sctp entry with a single port or a range; the rule's `service` is then exactly one Service with the same protocol and the same number of ports |
+| `dnat-overlap` | Two enabled `dnat`/`both` rules whose RuleSets share an incoming Interface (directly or through its Zone) do not overlap on protocol, original destination and original service; one finding per pair, at the later rule (DM-41) |
+| `dnat-management-port` | A `dnat`/`both` rule whose original traffic includes an address of an incoming Interface with `https` or `ssh` in `allowAccess` must not take the HTTPS management port (`System.spec.admin.httpsPort`, 443 by default) or TCP 22 (DM-35) |
+| `dnat-foreign-address` | Warning: an entry of `translateDestinationFrom` other than `any`/`any6` should contain only addresses of the incoming Interfaces; skipped when an incoming Interface has DHCP (DM-40) |
 | `system-singleton` | At most one System object |
 | `dhcp-needs-static` / `dhcp-range-subnet` / `dhcp-range-order` / `dhcp-range-own-address` / `dhcp-gateway-subnet` / `dhcp-reservation-subnet` / `dhcp-reservation-dup` | DHCP pool well-formed against its Interface |
+| `dhcp-gateway-in-range` | A DHCP pool's `gateway` does not lie in its dynamic range (DM-26) |
+| `dhcp-reservation-own-address` | A DHCP reservation is neither an address of the Interface nor the pool's gateway (DM-29) |
 | `dhcp-advertises-silent-service` | R-017.6 coherence between DHCP-advertised DNS/NTP and `listenOn` |
+| `subnet-overlap` | Two Interfaces cannot have IPs in overlapping subnets (DM-04); secondary addresses of one Interface may share a subnet |
+| `gateway-subnet` | An Interface's `ipv4.gateway` lies in one of its subnets and is not one of its own addresses (DM-46) |
+| `group-interface` | All members of an AddressGroup belong to the same Interface and the group's `interface` equals it, or none is bound (DM-16) |
+| `duplicate-protocol` | A Service has no two identical protocol entries (DM-17); overlapping but different port ranges are allowed |
+| `listen-on-twice` | An Interface appears at most once in the expanded `listenOn` of DNS or NTP (DM-45) |
 | `predefined-immutable` / `any-protocol` | Shipped `any`/`any6`/Service `any` are immutable; `predefined: true` and `protocol: any` are allowed only on them (`predefined-unknown` above covers unknown `predefined: true` names on both Colors and core objects) |
 | `unsupported-address-kind` | An enabled rule may not reference an FQDN or MAC Address (in `source`, `destination` or `translateDestinationFrom`) until the Data Plane supports them (RA R-012.4) |
 | `dns64-without-nat64` / `recursive-upstreams` | System cross-section consistency |
+| `capacity` | Effective Policy lists per Interface pair, number of lists, total effective Policies and DNAT entries fit in the Data Plane (DM-36, ADR-0006) |
 
 ## Usage
 
@@ -112,7 +123,7 @@ go run ./cmd/songbird validate schema/examples/invalid/04-tcp-no-port   # findin
 
 ## The corpus is suite S1
 
-`go test ./internal/validate/` runs `examples/` as suite S1 of the [test plan](../docs/test-plan.md) (RA R-020.2, R-052): the valid tree must give no finding (`L1-VALID-000`), and every case of `invalid/` must be rejected with exactly the findings of its `expected` file (`invalid/07-nested-group` is `L1-VALID-007`). An `expected` file has one line per finding, `<file> <rule> <JSON pointer>` (`-` for the whole object), and `#` comments:
+`go test ./internal/validate/` runs `examples/` as suite S1 of the [test plan](../docs/test-plan.md) (RA R-020.2, R-052): the valid tree must give no finding (`L1-VALID-000`), and every case of `invalid/` must give exactly the findings of its `expected` file (`invalid/07-nested-group` is `L1-VALID-007`). An `expected` file has one line per finding, `<file> <rule> <JSON pointer>` (`-` for the whole object) and the word `warning` at the end if the finding is one, and `#` comments:
 
 ```
 ruleset-p2.yaml duplicate-pair /spec/to

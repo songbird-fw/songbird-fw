@@ -69,6 +69,7 @@ internal/
   config/v1alpha1/       Go types of every kind, written by hand and checked against schema/*.schema.json by a test (issue #62)
   configstore/           Config Manager: Git repository, commits, subscription, schema migration (ADR-0008)
   validate/              Validator: schema layer + semantic rules (§6)
+  limits/                capacity limits of the Data Plane (ADR-0006), shared by validate and compile
   compile/               Compiler: tree -> Model (§5.3), Model + facts -> Plan (pure)
   compile/classify/      classifier bitmaps and the reference Go classifier (M2, suite S3)
   policy/                questions about the policy, from the Model alone: `explain` (§8.1), `diff` (§8.2), `test` (§8.3), `lint` (§8.4)
@@ -97,7 +98,7 @@ test/
 | Package | May import (inside `internal/`) | Must not import |
 |---|---|---|
 | `config` | `config/v1alpha1`, `diag` | everything else in `internal/` |
-| `validate`, `compile` | `config`, `config/v1alpha1`, `diag`, `plan` (compile only) | anything doing I/O: `configstore`, `driver/...`, `api`, `os`/`net` for side effects |
+| `validate`, `compile` | `config`, `config/v1alpha1`, `diag`, `limits`, `plan` (compile only) | anything doing I/O: `configstore`, `driver/...`, `api`, `os`/`net` for side effects |
 | `driver/*` | `driver`, `plan`, `errs`, `diag` | `config`, `configstore`, `validate`, `compile`, other drivers |
 | `apply` | `driver`, `plan`, `errs` | `config`, `compile`, `reconcile` |
 | `reconcile` | `configstore`, `config`, `validate`, `compile`, `apply`, `plan`, `driver`, `diag`, `errs` | `api`, `cli` |
@@ -540,7 +541,7 @@ If `wait` expires before the Reconciler reports on the revision, the API answers
 
 | Command | Daemon needed | Does |
 |---|---|---|
-| `songbird validate <dir>` | No | Load and validate a directory; print issues as `file:line: rule: Kind/name: message (path)`; R-052 |
+| `songbird validate <dir>` | No | Load and validate a directory; print issues as `file:line: rule: Kind/name: message (path)`, with `warning: ` before the rule for a warning; R-052 |
 | `songbird apply <dir> [--wait 30s] [--base <rev>] [--force]` | Yes | Load `<dir>`, `PUT /v1/config` with the base read from `<dir>/.songbird/base` (written by `export`), or `--base`, or `--force`; print the result |
 | `songbird status [--json]` | Yes | `GET /v1/status` |
 | `songbird fmt <src> <dst>` / `songbird fmt --check <dir>` | No | The offline half of `export`: load and validate `<src>`, write it in canonical form into the empty or missing `<dst>`; with `--check`, write nothing and exit 1 if `<dir>` is not canonical (M1; R-020.1, R-020.7) |
