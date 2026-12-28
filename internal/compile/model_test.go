@@ -20,6 +20,15 @@ func model(t testing.TB, objects ...string) *compile.Model {
 	return m
 }
 
+func modelUnchecked(t testing.TB, objects ...string) *compile.Model {
+	t.Helper()
+	m, err := compile.NewModel(configtest.Unchecked(t, objects...))
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	return m
+}
+
 func network(extra ...string) []string {
 	o := configtest.Object
 	return append([]string{
@@ -89,8 +98,8 @@ func TestAddressWithoutIPInARule(t *testing.T) {
 	}
 }
 
-// The Validator does not check DM-36 yet, so NewModel must: the data plane cannot hold
-// more rules, and nobody may get an answer about a configuration that cannot be loaded.
+// If too many rules got past the Validator (DM-36), NewModel must refuse them: the data
+// plane cannot hold more, and nobody may get an answer about a configuration that cannot be loaded.
 // Verifies-part: R-061
 func TestTooManyRules(t *testing.T) {
 	o := configtest.Object
@@ -99,7 +108,7 @@ func TestTooManyRules(t *testing.T) {
 		for i := range rules {
 			rules[i] = fmt.Sprintf(`{name: r%d, %s}`, i, accept)
 		}
-		_, err := compile.NewModel(configtest.Tree(t,
+		_, err := compile.NewModel(configtest.Unchecked(t,
 			o("Interface", "lan1", `{type: physical, device: eth1}`),
 			o("Interface", "lan2", `{type: physical, device: eth2}`),
 			o("Zone", "internal", `{interfaces: [lan1, lan2], intraZoneTraffic: `+intraZone+`}`),
@@ -347,7 +356,9 @@ func TestAccess(t *testing.T) {
 
 func TestRoute(t *testing.T) {
 	o := configtest.Object
-	m := model(t, network(
+	// Overlapping subnets are forbidden by DM-04; this test checks which one
+	// the router picks, so the tree skips the semantic rules on purpose.
+	m := modelUnchecked(t, network(
 		o("Interface", "host", `{type: physical, device: eth5, ipv4: {mode: static, addresses: ["10.0.1.129/25"]}}`),
 		o("Interface", "site", `{type: physical, device: eth6, ipv4: {mode: static, addresses: ["10.0.0.1/16"]}}`))...)
 	for a, want := range map[string]string{
