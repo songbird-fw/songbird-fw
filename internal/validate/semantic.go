@@ -45,6 +45,9 @@ const (
 	RuleDNATAnyOriginal          = "dnat-any-original"
 	RuleDNATServiceFromShape     = "dnat-service-from-shape"
 	RuleDNATServiceMismatch      = "dnat-service-mismatch"
+	RuleDNATOverlap              = "dnat-overlap"
+	RuleDNATManagementPort       = "dnat-management-port"
+	RuleDNATForeignAddress       = "dnat-foreign-address"
 	RuleSystemSingleton          = "system-singleton"
 	RuleDNS64WithoutNAT64        = "dns64-without-nat64"
 	RuleRecursiveUpstreams       = "recursive-upstreams"
@@ -56,6 +59,13 @@ const (
 	RuleDHCPReservationSubnet    = "dhcp-reservation-subnet"
 	RuleDHCPReservationDup       = "dhcp-reservation-dup"
 	RuleDHCPAdvertisesSilentServ = "dhcp-advertises-silent-service"
+	RuleSubnetOverlap            = "subnet-overlap"
+	RuleGatewaySubnet            = "gateway-subnet"
+	RuleGroupInterface           = "group-interface"
+	RuleDuplicateProtocol        = "duplicate-protocol"
+	RuleDHCPGatewayInRange       = "dhcp-gateway-in-range"
+	RuleDHCPReservationOwnAddr   = "dhcp-reservation-own-address"
+	RuleListenOnTwice            = "listen-on-twice"
 )
 
 // Rules lists every rule ID of the semantic layer. A test keeps it equal to
@@ -67,9 +77,12 @@ var Rules = []string{
 	RuleRangeFamily, RuleCIDR, RuleIPAddress, RuleSameEndpoint, RuleDuplicatePair, RuleDuplicateRule,
 	RuleMACAsDestination, RuleBoundAddress, RuleUnsupportedAddressKind, RuleNATAddressKind, RuleDNATDestination,
 	RuleDNATAnyOriginal, RuleDNATServiceFromShape, RuleDNATServiceMismatch,
+	RuleDNATOverlap, RuleDNATManagementPort, RuleDNATForeignAddress,
 	RuleSystemSingleton, RuleDNS64WithoutNAT64, RuleRecursiveUpstreams, RuleDHCPNeedsStatic,
 	RuleDHCPRangeOrder, RuleDHCPRangeSubnet, RuleDHCPRangeOwnAddress, RuleDHCPGatewaySubnet,
 	RuleDHCPReservationSubnet, RuleDHCPReservationDup, RuleDHCPAdvertisesSilentServ,
+	RuleSubnetOverlap, RuleGatewaySubnet, RuleGroupInterface, RuleDuplicateProtocol,
+	RuleDHCPGatewayInRange, RuleDHCPReservationOwnAddr, RuleListenOnTwice,
 }
 
 // Namespaces: objects of the kinds in one namespace share their names.
@@ -103,13 +116,20 @@ func Semantic(t *config.Tree) []diag.Issue {
 	c.colors()
 	c.colorReferences()
 	c.interfaces()
+	c.subnetOverlaps()
+	c.gateways()
 	c.duplicateVLANsAndDevices()
 	c.zones()
 	c.addresses()
 	c.groups()
+	c.groupInterfaces()
 	c.predefined()
+	c.duplicateProtocols()
 	c.systems()
+	c.dhcpNetworkRules()
+	c.listenOnTwice()
 	c.ruleSets()
+	c.dnatConflicts()
 	diag.Sort(c.out)
 	return c.out
 }
@@ -125,9 +145,19 @@ func name(o v1alpha1.Object) string { return string(o.GetMetadata().Name) }
 
 // report adds an error at a JSON pointer of obj.
 func (c *checker) report(obj v1alpha1.Object, rule, pointer, format string, args ...any) {
+	c.add(diag.Error, obj, rule, pointer, fmt.Sprintf(format, args...))
+}
+
+// warn adds a warning at a JSON pointer of obj. A warning is reported but does
+// not block the configuration.
+func (c *checker) warn(obj v1alpha1.Object, rule, pointer, format string, args ...any) {
+	c.add(diag.Warning, obj, rule, pointer, fmt.Sprintf(format, args...))
+}
+
+func (c *checker) add(severity diag.Severity, obj v1alpha1.Object, rule, pointer, message string) {
 	c.out = append(c.out, diag.Issue{
-		Severity: diag.Error, Rule: rule, Kind: obj.GetKind(), Name: name(obj),
-		Path: pointer, Origin: c.t.Origin(obj, pointer), Message: fmt.Sprintf(format, args...),
+		Severity: severity, Rule: rule, Kind: obj.GetKind(), Name: name(obj),
+		Path: pointer, Origin: c.t.Origin(obj, pointer), Message: message,
 	})
 }
 

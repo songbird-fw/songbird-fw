@@ -20,6 +20,15 @@ func model(t testing.TB, objects ...string) *compile.Model {
 	return m
 }
 
+func modelUnchecked(t testing.TB, objects ...string) *compile.Model {
+	t.Helper()
+	m, err := compile.NewModel(configtest.Unchecked(t, objects...))
+	if err != nil {
+		t.Fatalf("NewModel: %v", err)
+	}
+	return m
+}
+
 func network(extra ...string) []string {
 	o := configtest.Object
 	return append([]string{
@@ -89,8 +98,8 @@ func TestAddressWithoutIPInARule(t *testing.T) {
 	}
 }
 
-// The Validator does not check DM-36 yet, so NewModel must: the data plane cannot hold
-// more rules, and nobody may get an answer about a configuration that cannot be loaded.
+// If too many rules got past the Validator (DM-36), NewModel must refuse them: the data
+// plane cannot hold more, and nobody may get an answer about a configuration that cannot be loaded.
 // Verifies-part: R-061
 func TestTooManyRules(t *testing.T) {
 	o := configtest.Object
@@ -99,7 +108,7 @@ func TestTooManyRules(t *testing.T) {
 		for i := range rules {
 			rules[i] = fmt.Sprintf(`{name: r%d, %s}`, i, accept)
 		}
-		_, err := compile.NewModel(configtest.Tree(t,
+		_, err := compile.NewModel(configtest.Unchecked(t,
 			o("Interface", "lan1", `{type: physical, device: eth1}`),
 			o("Interface", "lan2", `{type: physical, device: eth2}`),
 			o("Zone", "internal", `{interfaces: [lan1, lan2], intraZoneTraffic: `+intraZone+`}`),
@@ -259,12 +268,13 @@ func TestTranslation(t *testing.T) {
 	o := configtest.Object
 	m := model(t, network(
 		o("Service", "public", `{protocols: [{protocol: tcp, port: "8000-8010"}]}`),
+		o("Service", "other", `{protocols: [{protocol: tcp, port: "9000-9010"}]}`),
 		o("Service", "inside", `{protocols: [{protocol: tcp, port: "80-90"}]}`),
 		o("Address", "vip", `{subnet: 203.0.113.100/32}`),
 		o("RuleSet", "rs", `{from: outside, to: lan1, rules: [
 			{name: own-address, source: [any], destination: [host-a], service: [inside], action: accept, nat: {type: dnat, translateServiceFrom: public}},
 			{name: vip, source: [any], destination: [host-a], service: [web], action: accept, nat: {type: both, translateDestinationFrom: [vip]}},
-			{name: every-address, source: [any], destination: [host-a], service: [public], action: accept, nat: {type: dnat, translateDestinationFrom: [any]}},
+			{name: every-address, source: [any], destination: [host-a], service: [public], action: accept, nat: {type: dnat, translateServiceFrom: other, translateDestinationFrom: [any]}},
 			{name: only-snat, source: [any], destination: [host-a], service: [web], action: accept, nat: {type: snat}}]}`),
 	)...)
 	rules := m.Pair(m.Interface("wan1"), m.Interface("lan1")).Rules
@@ -290,8 +300,8 @@ func TestTranslation(t *testing.T) {
 		{"vip, other port", vip, addr("203.0.113.100"), "", tcp(8000), false},
 		{"vip rule, address of wan1", vip, addr("203.0.113.2"), "wan1", tcp(443), false},
 		{"vip rule, unknown address", vip, unknown, "wan2", tcp(443), false},
-		{"every address", every, addr("9.9.9.9"), "", tcp(8005), true},
-		{"every address, unknown one", every, unknown, "wan2", tcp(8005), true},
+		{"every address", every, addr("9.9.9.9"), "", tcp(9005), true},
+		{"every address, unknown one", every, unknown, "wan2", tcp(9005), true},
 	} {
 		if got := c.t.Matches(c.dst, c.owner, c.service); got != c.want {
 			t.Errorf("%s: translated %v, want %v", c.name, got, c.want)
@@ -347,7 +357,9 @@ func TestAccess(t *testing.T) {
 
 func TestRoute(t *testing.T) {
 	o := configtest.Object
-	m := model(t, network(
+	// Overlapping subnets are forbidden by DM-04; this test checks which one
+	// the router picks, so the tree skips the semantic rules on purpose.
+	m := modelUnchecked(t, network(
 		o("Interface", "host", `{type: physical, device: eth5, ipv4: {mode: static, addresses: ["10.0.1.129/25"]}}`),
 		o("Interface", "site", `{type: physical, device: eth6, ipv4: {mode: static, addresses: ["10.0.0.1/16"]}}`))...)
 	for a, want := range map[string]string{
